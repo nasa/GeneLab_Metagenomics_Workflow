@@ -188,7 +188,7 @@ process CAT_FASTQ_FILES {
         path("versions.txt"), emit: version
 
     script:
-    def readList = reads instanceof List ? reads.collect { it.toString() } : [reads.toString()]
+    def readList = reads instanceof List ? reads.collect { read -> read.toString() } : [reads.toString()]
     def command = readList[0].endsWith('.gz') ? 'zcat' : 'cat'
     """
 
@@ -278,11 +278,11 @@ process CAT_FASTQ_DIR {
     for sample in "\${!SAMPLE_TO_BARCODE[@]}"; do
 
 
-    [ -d  \${WORK_DIR}/\${sample}/ ] ||  mkdir -p \${WORK_DIR}/\${sample}/  
-    find . -name "*_\${SAMPLE_TO_BARCODE[\$sample]}_*" -type f | while read -r file; do
+    [ -d  \${WORK_DIR}/\${sample}/ ] ||  mkdir -p \${WORK_DIR}/\${sample}/   
+    # Find and copy sample specific files in nested directory structure
+    find . -name "*_\${SAMPLE_TO_BARCODE[\$sample]}*" -type f | while read -r file; do
       cp -s "\$(cd \$(dirname \$file); pwd)/\$(basename \$file)" \${WORK_DIR}/\${sample}/
     done 
-
     
     if ls -1 \${WORK_DIR}/\${sample}/| head -n1| xargs -I {} gzip -t \${WORK_DIR}/\${sample}/{}  2>/dev/null; then 
    
@@ -312,7 +312,7 @@ process CAT_FASTQ_DIR {
 
 workflow {
 
-     pod5_dir   = Channel.fromPath(params.input_dir, checkIfExists: true)
+     pod5_dir   = channel.fromPath(params.input_dir, checkIfExists: true)
  
      DORADO_BASECALLER(pod5_dir, params.kit_name)
 

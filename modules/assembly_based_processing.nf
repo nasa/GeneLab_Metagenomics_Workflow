@@ -68,7 +68,26 @@ workflow assembly_based {
         *****************************************************/
 
         software_versions_ch = channel.empty()
-
+        // ------------------ Initialize optional outputs
+        // Databases
+        kofam_db                               = channel.empty()
+        cat_db                                 = channel.empty()
+        gtdbk_db                               = channel.empty()
+		// Gene-level taxonomy tables and heatmaps
+        decontam_gene_taxonomy_res_table       = channel.empty()
+        decontam_gene_taxonomy_res_result      = channel.empty()
+        decontam_gene_taxonomy_res_fail        = channel.empty()
+        decontam_gene_taxonomy_res_heatmap     = channel.empty()
+        // Gene-level function tables and heatmaps
+        decontam_gene_function_res_table       = channel.empty()
+        decontam_gene_function_res_result      = channel.empty()
+        decontam_gene_function_res_fail        = channel.empty()
+        decontam_gene_function_res_heatmap     = channel.empty()
+        // Contig-level taxonomy tables and heatmaps
+        decontam_contig_taxonomy_res_table     = channel.empty()
+        decontam_contig_taxonomy_res_result    = channel.empty()
+        decontam_contig_taxonomy_res_fail      = channel.empty()
+        decontam_contig_taxonomy_res_heatmap   = channel.empty()
         
 
         if(params.technology == "illumina"){
@@ -88,37 +107,44 @@ workflow assembly_based {
             POLISH_ASSEMBLY.out.version | mix(software_versions_ch) | set{software_versions_ch}
         }
 
+        assembly_log = params.technology == "illumina" ? ASSEMBLE.out.log : POLISH_ASSEMBLY.out.log
 
         assembly_ch = RENAME_HEADERS.out.contigs
         assemblies_ch = assembly_ch.map{
-                                      sample_id, assembly -> file("${assembly}")
+                                      _sample_id, assembly -> file("${assembly}")
                                       }.collect()
         SUMMARIZE_ASSEMBLIES(assemblies_ch)
 
         // Write failed assemblies to a Failed assemblies file
         failed_assemblies = RENAME_HEADERS.out.failed_assembly
-        failed_assemblies
-              .map{ it.text }
-              .collectFile(name: "${params.assembly_based_dir}/assemblies/Failed-assemblies.tsv", cache: false)
         
+        failed_assemblies
+              .map{ fail_file -> fail_file.text }
+              .collectFile(name: "Failed-assemblies.tsv", cache: false)
+              .set{failed_assemblies_file}
+        
+ 
         // Map reads to assembly
         if(params.technology == "illumina"){
             SHORT_MAPPING(assembly_ch.join(filtered_ch))
             SHORT_MAPPING.out.sam | SAM_TO_BAM
             SHORT_MAPPING.out.version | mix(software_versions_ch) | set{software_versions_ch}
             read_mapping_ch = SAM_TO_BAM.out.bam
+            sam_ch = SHORT_MAPPING.out.sam
         }else{
-            // For nanopore, extract only the reads (first and second elements of filtered_ch tuple) to match LONG_MAPPING input
-            nanopore_mapping_ch = assembly_ch.join(filtered_ch.map{ sample_id, reads, _isPaired -> [sample_id, reads] })
-            LONG_MAPPING(nanopore_mapping_ch)
+            LONG_MAPPING(assembly_ch.join(filtered_ch))
             LONG_MAPPING.out.sam | SAM_TO_BAM
             LONG_MAPPING.out.version | mix(software_versions_ch) | set{software_versions_ch}
             read_mapping_ch = SAM_TO_BAM.out.bam
+            sam_ch = LONG_MAPPING.out.sam
         }
 
+        mapping_info_ch = sam_ch.map{ _sample_id, _sam, mapping_info -> mapping_info }
         // Annotate assembly
         CALL_GENES(assembly_ch)
         CALL_GENES.out.genes | REMOVE_LINEWRAPS
+
+        gff_ch   =   CALL_GENES.out.genes.map{_sample_id, _aa, _nt, gff -> gff}
         genes_ch = REMOVE_LINEWRAPS.out.genes
 
         if (ko_db_dir){
@@ -129,9 +155,10 @@ workflow assembly_based {
 
         }else{
 
-            SETUP_KOFAMSCAN_DB()
-            SETUP_KOFAMSCAN_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
-            KO_ANNOTATION(assembly_ch.join(genes_ch), SETUP_KOFAMSCAN_DB.out.ko_db_dir)
+            kofamscan_setup_res = SETUP_KOFAMSCAN_DB()
+            kofam_db = kofamscan_setup_res.ko_db_dir
+            kofamscan_setup_res.version | mix(software_versions_ch) | set{software_versions_ch}
+            KO_ANNOTATION(assembly_ch.join(genes_ch), kofam_db)
             KO_ANNOTATION.out.temp_table | FILTER_KFAMSCAN
             annotations_ch = FILTER_KFAMSCAN.out.ko_annotation
 
@@ -144,9 +171,10 @@ workflow assembly_based {
 
         }else{
 
-            SETUP_CAT_DB(params.CAT_DB_LINK)
-            SETUP_CAT_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
-            TAX_CLASSIFICATION(assembly_ch.join(genes_ch), SETUP_CAT_DB.out.cat_db)
+            cat_setup_res = SETUP_CAT_DB(params.CAT_DB_LINK)
+            cat_db = cat_setup_res.cat_db
+            cat_setup_res.version | mix(software_versions_ch) | set{software_versions_ch}
+            TAX_CLASSIFICATION(assembly_ch.join(genes_ch), cat_db)
             taxonomy_ch = TAX_CLASSIFICATION.out.taxonomy
         }
 
@@ -164,7 +192,7 @@ workflow assembly_based {
                                                                 .join(assembly_ch))
                                                                 
         gene_coverage_annotation_and_tax_files_ch = tax_and_cov_ch.map{
-                                                         sample_id, coverage -> file("${coverage}")
+                                                         _sample_id, coverage -> file("${coverage}")
                                                          }.collect()
 
         // Gene level
@@ -210,7 +238,7 @@ workflow assembly_based {
 
         // ------------------------ Contig taxonomy
         MAKE_COMBINED_CONTIG_TAX_TABLES(combined_cov_ch.map{
-                                               sample_id, coverage -> file("${coverage}")
+                                               _sample_id, coverage -> file("${coverage}")
                                                }.collect())
 
        // Unfiltered
@@ -233,10 +261,10 @@ workflow assembly_based {
         binning_ch | summarize_bins
         depth_ch = METABAT_BINNING.out.depth
         metabat_assembly_depth_files_ch = depth_ch.map{
-                                           sample_id, depth -> file("${depth}")
+                                           _sample_id, depth -> file("${depth}")
                                            }.collect()
         bins_ch = binning_ch.map{
-                         sample_id, bins -> bins instanceof List ? bins.each{it}: bins 
+                         _sample_id, bins -> bins instanceof List ? bins.each{bin -> file("${bin}")}: bins 
                          }.flatten().collect()
    
          
@@ -247,16 +275,18 @@ workflow assembly_based {
                       gtdbtk_db_dir, use_gtdbtk_scratch_location,
                       gene_coverage_annotation_and_tax_files_ch)
         }else{
-            SETUP_GTDBTK_DB(params.GTDBTK_LINK)
-            SETUP_GTDBTK_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
+
+            gtdbtk_setup_res = SETUP_GTDBTK_DB(params.GTDBTK_LINK)
+            gtdbk_db = gtdbtk_setup_res.gtdbtk_db_dir
+            gtdbtk_setup_res.version | mix(software_versions_ch) | set{software_versions_ch}
             summarize_mags(summarize_bins.out.bins_checkm_results,
-                      bins_ch, 
-                      SETUP_GTDBTK_DB.out.gtdbtk_db_dir, use_gtdbtk_scratch_location,
+                      bins_ch, gtdbk_db, 
+                      use_gtdbtk_scratch_location,
                       gene_coverage_annotation_and_tax_files_ch)          
         }
 
         // Get the predicted amino acids for all the samples
-        genes_aa_ch = genes_ch.map{sample_id, aa, nt -> file("${aa}")}.collect() 
+        genes_aa_ch = genes_ch.map{_sample_id, aa, _nt -> file("${aa}")}.collect() 
     
         // Generating a file with sample ids on a new line
         file_ch.map{row -> "${row.sample_id}"}
@@ -265,9 +295,9 @@ workflow assembly_based {
               .set{sample_ids_ch}
 
 
-        bam_files = read_mapping_ch.map{sample_id, bam -> file("${bam}")}.collect()
+        bam_files = read_mapping_ch.map{_sample_id, bam -> file("${bam}")}.collect()
         // Summarize Assembly-based analysis
-        GENERATE_ASSEMBLY_PROCESSING_OVERVIEW_TABLE(sample_ids_ch,
+        assembly_processing_overview_table = GENERATE_ASSEMBLY_PROCESSING_OVERVIEW_TABLE(sample_ids_ch,
                                                     summarize_mags.out.MAGs_dir, 
                                                     assemblies_ch,
                                                     genes_aa_ch,
@@ -285,9 +315,14 @@ workflow assembly_based {
                                     ntc_name: 'true'])
 
             GT_DECONTAM(decontam_gene_taxonomy_meta, metadata, GT_FILTER_RARE.out.table)
+            decontam_gene_taxonomy_res_table  = GT_DECONTAM.out.table
+            decontam_gene_taxonomy_res_result = GT_DECONTAM.out.result
+            decontam_gene_taxonomy_res_fail   = GT_DECONTAM.out.failure          
             decontam_gene_taxonomy_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
                                                     prefix:  'Combined-gene-level-taxonomy_decontam'])        
             GT_DECONTAM_HEATMAP(decontam_gene_taxonomy_heatmap_meta, GT_DECONTAM.out.table, metadata)
+            decontam_gene_taxonomy_res_heatmap = GT_DECONTAM_HEATMAP.out.plot
+
 
 
             // Gene functions (KO)
@@ -295,10 +330,14 @@ workflow assembly_based {
                                     prevalence: 'NTC', frequency: 'concentration',
                                     decontam_threshold: params.decontam_threshold, method: 'gene-function',
                                     ntc_name: 'true']) 
-        GF_DECONTAM(decontam_gene_function_meta, metadata, GF_FILTER_RARE.out.table)
-        decontam_gene_function_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
+            GF_DECONTAM(decontam_gene_function_meta, metadata, GF_FILTER_RARE.out.table)
+            decontam_gene_function_res_table  = GF_DECONTAM.out.table
+            decontam_gene_function_res_result = GF_DECONTAM.out.result
+            decontam_gene_function_res_fail   = GF_DECONTAM.out.failure
+            decontam_gene_function_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
                                                     prefix:  'Combined-gene-level-KO-function_decontam'])
-        GF_DECONTAM_HEATMAP(decontam_gene_function_heatmap_meta, GF_DECONTAM.out.table, metadata)
+            GF_DECONTAM_HEATMAP(decontam_gene_function_heatmap_meta, GF_DECONTAM.out.table, metadata)
+            decontam_gene_function_res_heatmap = GF_DECONTAM_HEATMAP.out.plot
 
         
         // Contig
@@ -307,9 +346,13 @@ workflow assembly_based {
                                     decontam_threshold: params.decontam_threshold, method: 'contig-taxonomy', 
                                     ntc_name: 'true'])
         CONTIG_DECONTAM(decontam_contig_meta, metadata, CONTIG_FILTER_RARE.out.table)
+        decontam_contig_taxonomy_res_table  = CONTIG_DECONTAM.out.table
+        decontam_contig_taxonomy_res_result = CONTIG_DECONTAM.out.result
+        decontam_contig_taxonomy_res_fail   = CONTIG_DECONTAM.out.failure
         decontam_contig_heatmap_meta = channel.of([group: "group", samples: 'sample_id', 
                                                     prefix:  'Combined-contig-level-taxonomy_decontam'])
         CONTIG_DECONTAM_HEATMAP(decontam_contig_heatmap_meta, CONTIG_DECONTAM.out.table, metadata)
+        decontam_contig_taxonomy_res_heatmap = CONTIG_DECONTAM_HEATMAP.out.plot
 
 
     
@@ -336,6 +379,73 @@ workflow assembly_based {
 
 
     emit:
-        versions = software_versions_ch
+        //databases
+        kofam_db                           = kofam_db
+        cat_db                             = cat_db
+        gtdbk_db                           = gtdbk_db
+
+        assembly                           = RENAME_HEADERS.out.contigs
+        assembly_log                       = assembly_log
+        assembly_summary                   = SUMMARIZE_ASSEMBLIES.out.summary
+        
+        mapping_info                       = mapping_info_ch
+        bam                                = SAM_TO_BAM.out.bam
+        genes_gff                          = gff_ch 
+        genes_aa_and_nt                    = genes_ch // amino acid and nucleotide sequences
+        annotation                         = FILTER_KFAMSCAN.out.ko_annotation
+        taxonomy                           = TAX_CLASSIFICATION.out.taxonomy
+        gene_tax_and_cov                   = tax_and_cov_ch
+        contig_tax_and_cov                 = combined_cov_ch
+        coverage                           = GET_COV_AND_DET.out.coverages
+        // Gene-level taxonomy tables and heatmaps
+        raw_gene_taxonomy                  = MAKE_COMBINED_GENE_LEVEL_TABLES.out.raw_taxonomy_coverages
+        norm_gene_taxonomy                 = MAKE_COMBINED_GENE_LEVEL_TABLES.out.norm_taxonomy_coverages
+        unfiltered_gene_taxonomy_table     = GT_ASSEMBLY_TABLE.out.table
+        unfiltered_gene_taxonomy_heatmap   = GT_UNFILTERED_HEATMAP.out.plot
+        filtered_gene_taxonomy_table       = GT_FILTER_RARE.out.table
+        filtered_gene_taxonomy_heatmap     = GT_FILTERED_HEATMAP.out.plot
+        decontam_gene_taxonomy_table       = decontam_gene_taxonomy_res_table
+        decontam_gene_taxonomy_result      = decontam_gene_taxonomy_res_result
+        decontam_gene_taxonomy_fail        = decontam_gene_taxonomy_res_fail
+        decontam_gene_taxonomy_heatmap     = decontam_gene_taxonomy_res_heatmap
+        // Gene-level function tables and heatmaps
+        raw_gene_function                  = MAKE_COMBINED_GENE_LEVEL_TABLES.out.raw_function_coverages
+        norm_gene_function                 = MAKE_COMBINED_GENE_LEVEL_TABLES.out.norm_function_coverages
+        unfiltered_gene_function_table     = GF_ASSEMBLY_TABLE.out.table
+        unfiltered_gene_function_heatmap   = GF_UNFILTERED_HEATMAP.out.plot
+        filtered_gene_function_table       = GF_FILTER_RARE.out.table
+        filtered_gene_function_heatmap     = GF_FILTERED_HEATMAP.out.plot 
+        decontam_gene_function_table       = decontam_gene_function_res_table
+        decontam_gene_function_result      = decontam_gene_function_res_result
+        decontam_gene_function_fail        = decontam_gene_function_res_fail
+        decontam_gene_function_heatmap     = decontam_gene_function_res_heatmap
+        // Contig-level taxonomy tables and heatmaps
+        raw_contig_taxonomy                = MAKE_COMBINED_CONTIG_TAX_TABLES.out.raw_taxonomy
+        norm_contig_taxonomy               = MAKE_COMBINED_CONTIG_TAX_TABLES.out.norm_taxonomy
+        unfiltered_contig_taxonomy_table   = CONTIG_ASSEMBLY_TABLE.out.table
+        unfiltered_contig_taxonomy_heatmap = CONTIG_UNFILTERED_HEATMAP.out.plot
+        filtered_contig_taxonomy_table     = CONTIG_FILTER_RARE.out.table
+        filtered_contig_taxonomy_heatmap   = CONTIG_FILTERED_HEATMAP.out.plot 
+        decontam_contig_taxonomy_table     = decontam_contig_taxonomy_res_table
+        decontam_contig_taxonomy_result    = decontam_contig_taxonomy_res_result
+        decontam_contig_taxonomy_fail      = decontam_contig_taxonomy_res_fail
+        decontam_contig_taxonomy_heatmap   = decontam_contig_taxonomy_res_heatmap
+
+        assembly_depth                     =  METABAT_BINNING.out.depth
+        // Binning results and summaries
+        bins                               = summarize_bins.out.bins // zipped bins
+        bins_summary                       = summarize_bins.out.bin_summaries
+        bins_checkm_results                = summarize_bins.out.bins_checkm_results
+        bins_overview_table                = summarize_bins.out.overview_table
+        // MAG-level summaries and annotations
+        mags                               = summarize_mags.out.MAGs // zipped MAGs
+        mags_summary                       = summarize_mags.out.MAG_summaries
+        mags_overview_table                = summarize_mags.out.MAGs_overview
+        mags_level_KO_annotations          = summarize_mags.out.MAG_level_KO_annotations
+        mags_KO_annots_with_KEGG_decoder   = summarize_mags.out.MAG_KO_annots_with_KEGG_decoder
+
+        assembly_processing_overview_table = assembly_processing_overview_table
+        versions                           = software_versions_ch
+        failed_assemblies                  = failed_assemblies_file
 
 }

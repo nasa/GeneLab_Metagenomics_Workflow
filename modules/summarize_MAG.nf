@@ -522,7 +522,7 @@ process SUMMARIZE_MAG_LEVEL_KO_ANNOTATIONS {
             do
 
                 sample_ID=`echo \$MAG | sed 's/-MAG-[0-9]*\$//'`
-                grep "^>" ${MAGs_dir}/\$MAG.fasta | tr -d ">" > curr-contig-ids.tmp
+                grep "^>" ${MAGs_dir}/\$MAG.fasta | cut -f 1 | tr -d ">" > curr-contig-ids.tmp
 
                 parse-MAG-annots.py \\
                         -i \${sample_ID}-gene-coverage-annotation-and-tax${params.assay_suffix}.tsv \\
@@ -695,8 +695,12 @@ workflow summarize_mags {
         SUMMARIZE_MAG_KO_ANNOTS_WITH_KEGG_DECODER.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
-        MAGs_overview = MAGs_overview_ch
-        MAGs_dir = MAGs_dir_ch
-        versions = software_versions_ch
+        MAGs                            = ZIP_MAGS.out.zip_files
+        MAG_summaries                   = MAG_assembly_summaries_ch
+        MAGs_overview                   = MAGs_overview_ch
+        MAG_level_KO_annotations        = MAG_level_KO_annotations_ch
+        MAG_KO_annots_with_KEGG_decoder = SUMMARIZE_MAG_KO_ANNOTS_WITH_KEGG_DECODER.out.summary
+        MAGs_dir                        = MAGs_dir_ch
+        versions                        = software_versions_ch
     
 }

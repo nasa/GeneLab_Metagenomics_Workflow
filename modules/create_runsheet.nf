@@ -18,7 +18,7 @@ nextflow.enable.dsl = 2
  *      Description: Parameter value:  GeneLab accession
  *
  * OUTPUTS:
- *   1. path: a_*metagenomic*.txt (emit: assay_TABLE)
+ *   1. path: a_*metagenomic*.txt (emit: assay_table)
  *
  *   2. path: *.zip (emit: zip)
  *
@@ -45,7 +45,7 @@ process GET_RUNSHEET {
     input:
         val(accession)
     output:
-        path("a_*metagenomic*.txt"), emit: assay_TABLE
+        path("a_*metagenomic*.txt"), emit: assay_table
         path("*.zip"), emit: zip
         path("GLfile.csv"), emit: input_file
         path("versions.txt"), emit: version
@@ -87,7 +87,7 @@ process GET_RUNSHEET {
 workflow {
 
     GET_RUNSHEET(params.accession)
-    file_ch = GET_RUNSHEET.out.input_file
-                     .splitCsv(header:true)
+    GET_RUNSHEET.out.input_file
+                    .splitCsv(header:true)
 
 }

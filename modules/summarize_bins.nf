@@ -303,8 +303,8 @@ workflow summarize_bins {
         binning_ch
 
     main:
-        bins = binning_ch.map{ sample_id, bins -> bins instanceof List ? bins.each{it}: bins }.flatten().collect()
-        ZIP_BINS(Channel.of("bin"), bins)
+        bins = binning_ch.map{ _sample_id, bins -> bins instanceof List ? bins.each{bin -> file("${bin}")} : bins }.flatten().collect()
+        ZIP_BINS(channel.of("bin"), bins)
         SUMMARIZE_BIN_ASSEMBLIES(bins)
         bin_assembly_summaries_ch = SUMMARIZE_BIN_ASSEMBLIES.out.summary
 
@@ -314,14 +314,17 @@ workflow summarize_bins {
 
         table = GENERATE_BINS_OVERVIEW_TABLE(bin_assembly_summaries_ch, bins_checkm_results_ch, bins)
    
-        software_versions_ch = Channel.empty()
+        software_versions_ch = channel.empty()
         ZIP_BINS.out.version | mix(software_versions_ch) | set{software_versions_ch}
         SUMMARIZE_BIN_ASSEMBLIES.out.version | mix(software_versions_ch) | set{software_versions_ch}
         CHECKM_ON_BIN.out.version | mix(software_versions_ch) | set{software_versions_ch}
         COMBINE_CHECKM.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
+        // Binning results and summaries
+        bins                = ZIP_BINS.out.zip_files
+        bin_summaries       = bin_assembly_summaries_ch
         bins_checkm_results = bins_checkm_results_ch
-        overview_table = table
-        versions = software_versions_ch
+        overview_table      = table
+        versions            = software_versions_ch
 }

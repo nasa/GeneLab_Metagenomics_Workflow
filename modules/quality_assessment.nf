@@ -518,8 +518,8 @@ workflow nano_quality_check {
 
     main:
         NANOPLOT(prefix_ch,reads_ch)
-        reads = reads_ch.map{ sample_id, reads, paired -> reads}
-        logs = logs_ch.map{ sample_id, log -> log}.flatten()
+        reads = reads_ch.map{ _sample_id, reads, _paired -> reads}
+        logs = logs_ch.map{ _sample_id, log -> log}.flatten()
         nanoplot_ch = NANOPLOT.out.html.flatten()
                               .mix(reads)
                               .mix(logs)
@@ -528,15 +528,18 @@ workflow nano_quality_check {
         MULTIQC(prefix_ch, multiqc_config, nanoplot_ch)
         ZIP_MULTIQC(prefix_ch, MULTIQC.out.data)
 
-        software_versions_ch = Channel.empty()
+        software_versions_ch = channel.empty()
         NANOPLOT.out.version | mix(software_versions_ch) | set{software_versions_ch}
         MULTIQC.out.version | mix(software_versions_ch) | set{software_versions_ch}
         ZIP_MULTIQC.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
 
     emit:
+        qc               = NANOPLOT.out.html
+        multiqc          = MULTIQC.out.html
+        zip_multiqc      = ZIP_MULTIQC.out.data
         reads_per_sample = MULTIQC.out.reads_per_sample
-        versions = software_versions_ch
+        versions         = software_versions_ch
 }
 
 
@@ -555,23 +558,26 @@ workflow quality_check {
         MULTIQC(prefix_ch, multiqc_config, fastqc_ch)
         ZIP_MULTIQC(prefix_ch, MULTIQC.out.data)
 
-        software_versions_ch = Channel.empty()
+        software_versions_ch = channel.empty()
         FASTQC.out.version | mix(software_versions_ch) | set{software_versions_ch}
         MULTIQC.out.version | mix(software_versions_ch) | set{software_versions_ch}
         ZIP_MULTIQC.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
+        qc               = FASTQC.out.html
+        multiqc          = MULTIQC.out.html
+        zip_multiqc      = ZIP_MULTIQC.out.data
         reads_per_sample = MULTIQC.out.reads_per_sample 
-        versions = software_versions_ch
+        versions         = software_versions_ch
 }
 
 workflow {
 
-        Channel.fromPath(params.input_file)
+        channel.fromPath(params.input_file)
                .splitCsv()
                .map{ row -> row.paired == 'true' ? tuple( "${row.sample_id}", [file("${row.forward}", checkIfExists: true), file("${row.reverse}", checkIfExists: true)], row.paired) : 
                                                    tuple( "${row.sample_id}", [file("${row.forward}", checkIfExists: true)], row.paired)}
                .set{reads_ch}   
 
-    res_ch = quality_check(Channel.of(params.prefix), params.multiqc_config, reads_ch)
+         quality_check(channel.of(params.prefix), params.multiqc_config, reads_ch)
 }

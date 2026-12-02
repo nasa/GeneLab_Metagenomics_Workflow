@@ -606,7 +606,7 @@ workflow make_humann_db {
         SETUP_UTILITY_MAPPING()
         SETUP_METAPHLAN(index_name)
 
-        software_versions_ch = Channel.empty()
+        software_versions_ch = channel.empty()
         SETUP_CHOCOPHLAN.out.version | mix(software_versions_ch) | set{software_versions_ch}
         SETUP_UNIREF.out.version | mix(software_versions_ch) | set{software_versions_ch}
         SETUP_METAPHLAN.out.version | mix(software_versions_ch) | set{software_versions_ch}
@@ -638,7 +638,7 @@ workflow make_databases {
         SETUP_KRAKEN(KRAKEN_URL)
         make_humann_db(index_name)
 
-        software_versions_ch = Channel.empty()
+        software_versions_ch = channel.empty()
         SETUP_CAT_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
         SETUP_KOFAMSCAN_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
         SETUP_GTDBTK_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
@@ -665,7 +665,7 @@ workflow make_databases {
 
 
 workflow {
-     make_databases(Channel.of(params.CAT_DB_LINK), Channel.of(params.GTDBTK_LINK),
-                    params.kaijudb_name, Channel.of(params.krakendb_url), params.metaphlan_index)
+     make_databases(channel.of(params.CAT_DB_LINK), channel.of(params.GTDBTK_LINK),
+                    params.kaijudb_name, channel.of(params.krakendb_url), params.metaphlan_index)
 }
-       
+      

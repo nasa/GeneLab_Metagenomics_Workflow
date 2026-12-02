@@ -340,13 +340,13 @@ workflow combine_contig_coverage {
                                                                  .join(gene_call_ch)
                                                                 .join(assembly_ch))
 
-        MAKE_COMBINED_GENE_LEVEL_TABLES(tax_and_cov_ch.map{sample_id, coverage -> file("${coverage}")}.collect())
+        MAKE_COMBINED_GENE_LEVEL_TABLES(tax_and_cov_ch.map{_sample_id, coverage -> file("${coverage}")}.collect())
 
         combined_cov_ch = COMBINE_CONTIG_TAX_AND_COVERAGE(coverages_ch
                                                              .join(taxonomy_ch) 
                                                              .join(gene_call_ch)
                                                              .join(assembly_ch))
 
-        MAKE_COMBINED_CONTIG_TAX_TABLES(combined_cov_ch.map{sample_id, coverage -> file("${coverage}")}.collect())
+        MAKE_COMBINED_CONTIG_TAX_TABLES(combined_cov_ch.map{_sample_id, coverage -> file("${coverage}")}.collect())
 }
 
