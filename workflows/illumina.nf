@@ -2,9 +2,6 @@
 nextflow.enable.dsl=2
 
 
-// Create GLDS runsheet
-include { GET_RUNSHEET } from "../modules/create_runsheet.nf"
-
 // Read quality check and filtering
 include { quality_check as raw_qc; FASTP } from "../modules/quality_assessment.nf"
 include { FASTP as POLYG_FASTP } from "../modules/quality_assessment.nf"
@@ -13,11 +10,8 @@ include { quality_check as filtered_qc } from "../modules/quality_assessment.nf"
 include { quality_check as noblank_qc } from "../modules/quality_assessment.nf"
 include { quality_check as nohost_qc } from "../modules/quality_assessment.nf"
 
-if(params.sample_type == "low_biomass"){
-
-   // Remove contaminant
-   include { illumina_remove_contaminants as remove_contaminants } from "../modules/remove_contaminant.nf"
-}
+// Remove contaminant (invoked only for low_biomass samples; guarded in the workflow body)
+include { illumina_remove_contaminants as remove_contaminants } from "../modules/remove_contaminant.nf"
 
 // Remove host
 include { remove_host } from "../modules/remove_host.nf"
@@ -47,7 +41,7 @@ workflow illumina {
     main:
 
      // Software Version Capturing - runsheet
-     software_versions_ch = Channel.empty()
+     software_versions_ch = channel.empty()
 
     file_ch.map{
                 row -> deleteWS(row.paired) == 'true'  ? tuple( "${row.sample_id}", [file("${row.forward}", checkIfExists: true), file("${row.reverse}", checkIfExists: true)], deleteWS(row.paired)) : 
@@ -57,40 +51,41 @@ workflow illumina {
 
 
     // Quality check and trim the input reads
-    raw_qc(Channel.of("HRrm"), params.multiqc_config,reads_ch)
+    raw_qc_res = raw_qc(channel.of("HRrm"), params.multiqc_config, reads_ch)
 
-    //NODECONTAM_MAP2GENOME(params.custom_genome, Channel.of("no_decontam"), reads_ch)
-    FASTP(Channel.of('false'), reads_ch) // no ployG trimming
-    POLYG_FASTP(Channel.of('true'), FASTP.out.reads) // polyg trimming
+    //NODECONTAM_MAP2GENOME(params.custom_genome, channel.of("no_decontam"), reads_ch)
+    FASTP(channel.of('false'), reads_ch) // no ployG trimming
+    POLYG_FASTP(channel.of('true'), FASTP.out.reads) // polyg trimming
     filtered_ch = POLYG_FASTP.out.reads
-    json_ch = POLYG_FASTP.out.json.map{sample_id, json -> json}.collect()
-    //FILTERED_MAP2GENOME(params.custom_genome, Channel.of("filtered"), filtered_ch)
-    filtered_qc(Channel.of("filtered"), params.multiqc_config, filtered_ch)
-    FASTP_MULTIQC(Channel.of('fastp'), params.multiqc_config, json_ch)
+    json_ch = POLYG_FASTP.out.json.map{_sample_id, json -> json}.collect()
+    //FILTERED_MAP2GENOME(params.custom_genome, channel.of("filtered"), filtered_ch)
+    filtered_qc_res = filtered_qc(channel.of("filtered"), params.multiqc_config, filtered_ch)
+    FASTP_MULTIQC(channel.of('fastp'), params.multiqc_config, json_ch)
 
     // Quality check software capturing
-    raw_qc.out.versions | mix(software_versions_ch) | set{software_versions_ch}
+    raw_qc_res.versions | mix(software_versions_ch) | set{software_versions_ch}
     //NODECONTAM_MAP2GENOME.out.version | mix(software_versions_ch) | set{software_versions_ch}
     //FILTERED_MAP2GENOME.out.version | mix(software_versions_ch) | set{software_versions_ch}
-    filtered_qc.out.versions | mix(software_versions_ch) | set{software_versions_ch}
+    filtered_qc_res.versions | mix(software_versions_ch) | set{software_versions_ch}
 
     // By default filtered reads are reads after quality filtering with fastp
     filtered_reads = filtered_ch
     // Get the number of reads per sample after read filtering
     // relative abundance to count calculation for metaphlan results
-   reads_per_sample = filtered_qc.out.reads_per_sample
+    reads_per_sample = filtered_qc_res.reads_per_sample
 
 
     if(sample_type == "low_biomass"){
 
     // Remove contaminants and quality check
-    remove_contaminants(file_ch, filtered_ch)
-    noblank_qc(Channel.of("decontam"), params.multiqc_config,remove_contaminants.out.clean_reads)
-    remove_contaminants.out.versions | mix(software_versions_ch) | set{software_versions_ch}
-    noblank_qc.out.versions | mix(software_versions_ch) | set{software_versions_ch}
+    remove_contaminants_res = remove_contaminants(file_ch, filtered_ch)
+    noblank_qc_res = noblank_qc(channel.of("decontam"), params.multiqc_config,remove_contaminants_res.clean_reads)
+    remove_contaminants_res.versions | mix(software_versions_ch) | set{software_versions_ch}
+    noblank_qc_res.versions | mix(software_versions_ch) | set{software_versions_ch}
+
 
     // Prepare metadata
-    meta_header = Channel.of(["sample_id", "group", "NTC", "concentration"])
+    meta_header = channel.of(["sample_id", "group", "NTC", "concentration"])
     file_ch.map{
                 row -> tuple( "${row.sample_id}", row.group, deleteWS(row.NTC), row.concentration )
                 }
@@ -106,17 +101,21 @@ workflow illumina {
  
    // If the dataset is a low biomass dataset then the filtered reads
    // are reads after contaminants (negative control) have been removed
-   filtered_reads = remove_contaminants.out.clean_reads
+    filtered_reads = remove_contaminants_res.clean_reads
    // Get the number of reads per sample after removing contaminants for
    // relative abundance to count calculation for metaphlan results
-   reads_per_sample = noblank_qc.out.reads_per_sample
-
+    reads_per_sample              = noblank_qc_res.reads_per_sample
+    remove_contaminants_res_reads = remove_contaminants_res.clean_reads
+    remove_contaminants_res_logs  = remove_contaminants_res.logs
+    noblank_qc_res_qc             = noblank_qc_res.qc
+    noblank_qc_res_multiqc        = noblank_qc_res.multiqc
+    zip_noblank_multiqc_ch        = noblank_qc_res.zip_multiqc
 
    } else{
 
 
     // Prepare metadata
-    meta_header = Channel.of(["sample_id", "group"])
+    meta_header = channel.of(["sample_id", "group"])
     file_ch.map{
                 row -> tuple( "${row.sample_id}", row.group)
                 }
@@ -129,6 +128,12 @@ workflow illumina {
               }
               .collectFile(name: "metadata_file.txt", newLine: true, sort:false)
               .set{metadata}
+
+    remove_contaminants_res_reads = channel.empty()
+    remove_contaminants_res_logs  = channel.empty()
+    noblank_qc_res_qc             = channel.empty()
+    noblank_qc_res_multiqc        = channel.empty()
+    zip_noblank_multiqc_ch        = channel.empty()
  
    }    
 
@@ -138,26 +143,33 @@ workflow illumina {
    if( params.host_db_dir || params.host_url || params.host_fasta || params.host_name ){
 
     // Remove host
-    remove_host("HostRm", params.host_name, params.host_url, params.host_fasta,
+    remove_host_res = remove_host("HostRm", params.host_name, params.host_url, params.host_fasta,
                 params.host_db_dir, filtered_reads)
 
-    //DECONTAMED_MAP2GENOME(params.custom_genome, Channel.of("decontamed"), clean_reads)
-    nohost_qc(Channel.of("HostRm"), params.multiqc_config, remove_host.out.clean_reads)
+    //DECONTAMED_MAP2GENOME(params.custom_genome, channel.of("decontamed"), clean_reads)
+    nohost_qc_res = nohost_qc(channel.of("HostRm"), params.multiqc_config, remove_host.out.clean_reads)
 
     //DECONTAMED_MAP2GENOME.out.version | mix(software_versions_ch) | set{software_versions_ch}
-    remove_host.out.versions | mix(software_versions_ch) | set{software_versions_ch}
-
-    clean_reads = remove_host.out.clean_reads
-
-     // Get the number of reads per sample after removing contaminants and host reads for
-     // relative abundance to count calculation for metaphlan results
-     reads_per_sample = nohost_qc.out.reads_per_sample
+    remove_host_res.versions | mix(software_versions_ch) | set{software_versions_ch}
 
 
+    clean_reads            = remove_host_res.clean_reads
+    host_db_res            = remove_host_res.host_db
+    nohost_reads_ch        = remove_host_res.clean_reads
+    nohost_qc_res_qc       = nohost_qc_res.qc
+    nohost_qc_res_multiqc  = nohost_qc_res.multiqc
+    zip_nohost_multiqc_ch  = nohost_qc_res.zip_multiqc
+    // Get the number of reads per sample after removing contaminants and host reads for
+    // relative abundance to count calculation for metaphlan results
+    reads_per_sample       = nohost_qc_res.reads_per_sample
    }else{
 
-    clean_reads = filtered_reads
-
+    clean_reads            = filtered_reads
+    host_db_res            = channel.empty()
+    nohost_reads_ch        = channel.empty()
+    nohost_qc_res_qc       = channel.empty()
+    nohost_qc_res_multiqc  = channel.empty()
+    zip_nohost_multiqc_ch  = channel.empty()
 
    }
 
@@ -165,10 +177,37 @@ workflow illumina {
     
 
      emit:
-        clean_reads       = clean_reads
-        reads_per_sample  = reads_per_sample
-        metadata          = metadata
-        software_versions = software_versions_ch
+        //-----To be published
+        // Raw reads and QC results
+        raw_qc               = raw_qc_res.qc // html and zip
+        raw_multiqc          = raw_qc_res.multiqc
+        zip_raw_multiqc      = raw_qc_res.zip_multiqc
+        // Fastp filtered and trimmed reads and QC results
+        fastp_reads          = FASTP.out.reads  // first trimm
+        fastp_log            = FASTP.out.log
+        filtered_reads       = POLYG_FASTP.out.reads // polyG trim
+        filtered_log         = POLYG_FASTP.out.log
+        filtered_qc          = filtered_qc_res.qc
+        filtered_multiqc     = filtered_qc_res.multiqc
+        zip_filtered_multiqc = filtered_qc_res.zip_multiqc
+        // Contaminant removed reads and QC results
+        blank_removed_log    = remove_contaminants_res_logs
+        blank_removed_reads  = remove_contaminants_res_reads
+        noblank_qc           = noblank_qc_res_qc
+        noblank_multiqc      = noblank_qc_res_multiqc
+        zip_noblank_multiqc  = zip_noblank_multiqc_ch
+        // Host removed reads and QC results
+        host_db              = host_db_res
+        nohost_reads         = nohost_reads_ch 
+        nohost_qc            = nohost_qc_res_qc
+        nohost_multiqc       = nohost_qc_res_multiqc
+        zip_nohost_multiqc   = zip_nohost_multiqc_ch
+
+        // Not published
+        clean_reads          = clean_reads
+        reads_per_sample     = reads_per_sample
+        metadata             = metadata
+        software_versions    = software_versions_ch
 
 }
 
@@ -177,7 +216,7 @@ workflow illumina {
 workflow {
 
 
-       Channel.fromPath(params.input_file, checkIfExists: true)
+       channel.fromPath(params.input_file, checkIfExists: true)
            .splitCsv(header:true)
            .set{file_ch}
 

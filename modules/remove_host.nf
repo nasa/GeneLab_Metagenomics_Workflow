@@ -234,18 +234,18 @@ workflow remove_host {
     main:
 
        // Initialize software versions channel
-       software_versions_ch = Channel.empty()
+       software_versions_ch = channel.empty()
 
        // Use user supplied database path
        if ( host_db_dir ){
 
-            host_db = Channel.fromPath(host_db_dir, checkIfExists: true)
+            host_db = channel.fromPath(host_db_dir, checkIfExists: true)
 
        // Build database if path to existing database isn't supplied
        }else{
 
            fasta = host_fasta ?: file('empty.txt')
-           input_ch = Channel.of([host_name, host_url , fasta])
+           input_ch = channel.of([host_name, host_url , fasta])
            BUILD_HOSTDB(input_ch)
            host_db =  BUILD_HOSTDB.out.krakendb_dir
            BUILD_HOSTDB.out.version | mix(software_versions_ch) | set{software_versions_ch}
@@ -257,6 +257,7 @@ workflow remove_host {
        REMOVE_HOST.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
+        host_db      = BUILD_HOSTDB.out.krakendb_dir
         clean_reads  = REMOVE_HOST.out.reads
         logs         =  REMOVE_HOST.out.report
         versions     = software_versions_ch

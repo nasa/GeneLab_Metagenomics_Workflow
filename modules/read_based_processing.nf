@@ -545,18 +545,67 @@ workflow read_based {
 
     main:
         
-        software_versions_ch = channel.empty()
+        software_versions_ch           = channel.empty()
+        // Initialize optional outputs
+        // Kraken2
+        kraken2_db                     = channel.empty()
+        decontam_kraken2_res_table     = channel.empty()
+        decontam_kraken2_res_result    = channel.empty()
+        decontam_kraken2_res_fail      = channel.empty()
+        decontam_kraken2_res_barplot   = channel.empty()
+        decontam_kraken2_res_html      = channel.empty()
+        // Kaiju
+        kaiju_db                       = channel.empty()
+        decontam_kaiju_res_table       = channel.empty()
+        decontam_kaiju_res_result      = channel.empty()
+        decontam_kaiju_res_fail        = channel.empty()
+        decontam_kaiju_res_barplot     = channel.empty()
+        decontam_kaiju_res_html        = channel.empty()
+        // -------------- HUMAnN
+        chocophlan_db                  = channel.empty()
+        uniref_db                      = channel.empty()
+        metaphlan_db                   = channel.empty()
+        // Metaphlan taxonomy
+        metaphlan_krona_res_report       = channel.empty()
+        unfiltered_metaphlan_res_table   = channel.empty()
+        unfiltered_metaphlan_res_barplot = channel.empty()
+        unfiltered_metaphlan_res_html    = channel.empty()
+        filtered_metaphlan_res_table     = channel.empty()
+        filtered_metaphlan_res_barplot   = channel.empty()
+        filtered_metaphlan_res_html      = channel.empty()
+        decontam_metaphlan_res_table     = channel.empty()
+        decontam_metaphlan_res_result    = channel.empty()
+        decontam_metaphlan_res_fail      = channel.empty()
+        decontam_metaphlan_res_barplot   = channel.empty()
+        decontam_metaphlan_res_html      = channel.empty()
 
+        // ------------- Functions
+        // Uniref gene families
+        decontam_uniref_res_table      = channel.empty()
+        decontam_uniref_res_result     = channel.empty()
+        decontam_uniref_res_fail       = channel.empty()
+        decontam_uniref_res_heatmap    = channel.empty()
+        // KEGG Orthology (KO) table
+        decontam_ko_res_table          = channel.empty()
+        decontam_ko_res_result         = channel.empty()
+        decontam_ko_res_fail           = channel.empty()
+        decontam_ko_res_heatmap        = channel.empty()
+        // Pathway abundances
+        decontam_pathway_res_table     = channel.empty()
+        decontam_pathway_res_result    = channel.empty()
+        decontam_pathway_res_fail      = channel.empty()
+        decontam_pathway_res_heatmap   = channel.empty()
         
         // ------------------------ Kraken
         if(krakendb_dir){
             KRAKEN_CLASSIFY(krakendb_dir, filtered_reads)
         }else{
-            SETUP_KRAKEN(params.krakendb_url)
-            KRAKEN_CLASSIFY(SETUP_KRAKEN.out.krakendb_dir, filtered_reads)
-            SETUP_KRAKEN.out.version | mix(software_versions_ch) | set{software_versions_ch}
+	        kraken2_setup_res = SETUP_KRAKEN(params.krakendb_url)
+            kraken2_db = kraken2_setup_res.krakendb_dir
+            KRAKEN_CLASSIFY(kraken2_db, filtered_reads)
+            kraken2_setup_res.version | mix(software_versions_ch) | set{software_versions_ch}
         }
-        kraken_reports = KRAKEN_CLASSIFY.out.report.map{sample_id, report -> report}.collect()
+        kraken_reports = KRAKEN_CLASSIFY.out.report.map{_sample_id, report -> report}.collect()
         KRAKEN_MULTIQC(channel.of('kraken2'), params.multiqc_config, kraken_reports)
         KRAKEN_ZIP_MULTIQC(channel.of('kraken2'), KRAKEN_MULTIQC.out.data)
         KRAKEN2TABLE(kraken_reports)
@@ -581,12 +630,13 @@ workflow read_based {
            kaijuDB = kaijudb_dir
            KAIJU_CLASSIFY(kaijuDB, filtered_reads)
         }else{
-            SETUP_KAIJU(params.kaijudb_name)
+            kaiju_setup_res = SETUP_KAIJU(params.kaijudb_name)
             KAIJU_CLASSIFY(SETUP_KAIJU.out.kaijudb_dir, filtered_reads)
-            kaijuDB = SETUP_KAIJU.out.kaijudb_dir
-            SETUP_KAIJU.out.version | mix(software_versions_ch) | set{software_versions_ch}
+            kaijuDB = kaiju_setup_res.kaijudb_dir
+            kaiju_db = kaiju_setup_res.kaijudb_dir
+            kaiju_setup_res.version | mix(software_versions_ch) | set{software_versions_ch}
         }
-        kaiju_reports = KAIJU_CLASSIFY.out.report.map{sample_id, report -> report}.collect()
+        kaiju_reports = KAIJU_CLASSIFY.out.report.map{_sample_id, report -> report}.collect()
         KAIJU2TABLE(kaijuDB, "species", kaiju_reports)
         KAIJU2KRONA(kaijuDB, KAIJU_CLASSIFY.out.report)
         KAIJU_REPORT("kaiju", KAIJU2KRONA.out.krona.collect())
@@ -611,17 +661,18 @@ workflow read_based {
         if(chocophlan_dir && uniref_dir && metaphlan_dir && utilities_dir){
             HUMANN(filtered_reads, chocophlan_dir, uniref_dir, metaphlan_dir)
         }else{
-            make_humann_db(params.metaphlan_index)
-            HUMANN(filtered_reads, make_humann_db.out.chocophlan_dir, 
-                   make_humann_db.out.uniref_dir,
-                   make_humann_db.out.metaphlan_db_dir) 
-            make_humann_db.out.versions | mix(software_versions_ch) | set{software_versions_ch} 
+            make_humann_db_res = make_humann_db(params.metaphlan_index)
+            chocophlan_db = make_humann_db_res.chocophlan_dir
+            uniref_db     = make_humann_db_res.uniref_dir
+            metaphlan_db  = make_humann_db_res.metaphlan_db_dir
+            HUMANN(filtered_reads, chocophlan_db, uniref_db, metaphlan_db) 
+            make_humann_db_res.versions | mix(software_versions_ch) | set{software_versions_ch} 
         } 
 
         gene_families_ch = HUMANN.out.genefamilies.collect()
         pathabundance_ch = HUMANN.out.pathabundance.collect()
         pathcoverage_ch = HUMANN.out.pathcoverage.collect()
-        metaphlan_bugs_list_ch = HUMANN.out.metaphlan_bugs_list.map{sample_id, bug_list -> bug_list}.collect()
+        metaphlan_bugs_list_ch = HUMANN.out.metaphlan_bugs_list.map{_sample_id, bug_list -> bug_list}.collect()
         
         if(chocophlan_dir && uniref_dir && metaphlan_dir && utilities_dir){
             COMBINE_READ_BASED_PROCESSING_TABLES(gene_families_ch, pathabundance_ch, pathcoverage_ch, utilities_dir)
@@ -693,22 +744,28 @@ workflow read_based {
        // ------------------- Metaphlan
         METAPHLAN2KRONA(HUMANN.out.metaphlan_bugs_list)
         METAPHLAN_REPORT("metaphlan", METAPHLAN2KRONA.out.krona.collect())
-
+        metaphlan_krona_res_report =  METAPHLAN_REPORT.out.html
         // Unfiltered
         // Create raw table
         METAPHLAN2COUNT(taxonomy_ch, reads_per_sample)
+        unfiltered_metaphlan_res_table = METAPHLAN2COUNT.out.table
         unfilt_metaphlan_barplot_meta = channel.of([group: "group",
                                samples: 'sample_id',
                                prefix:  'metaphlan_unfiltered_species'])
         METAPHLAN_UNFILTERED_BARPLOT(unfilt_metaphlan_barplot_meta, METAPHLAN2COUNT.out.table, metadata)
+        unfiltered_metaphlan_res_barplot = METAPHLAN_UNFILTERED_BARPLOT.out.plot
+        unfiltered_metaphlan_res_html    = METAPHLAN_UNFILTERED_BARPLOT.out.html
         // Filtered - drop species with relative abundance less than 0.5% across samples
         filt_metaphlan_meta = channel.of([mode: 'across_samples', filter_threshold : 0.5,
                             output_file: "metaphlan_filtered_species_table${params.assay_suffix}.tsv"])
         METAPHLAN_FILTER_RARE(filt_metaphlan_meta, METAPHLAN2COUNT.out.table)
+        filtered_metaphlan_res_table = METAPHLAN_FILTER_RARE.out.table
         filt_metaphlan_barplot_meta = channel.of([group: "group",
                                samples: 'sample_id',
                                prefix:  'metaphlan_filtered_species'])
         METAPHLAN_FILTERED_BARPLOT(filt_metaphlan_barplot_meta, METAPHLAN_FILTER_RARE.out.table, metadata)
+        filtered_metaphlan_res_barplot = METAPHLAN_FILTERED_BARPLOT.out.plot
+        filtered_metaphlan_res_html    = METAPHLAN_FILTERED_BARPLOT.out.html
         
         if(params.sample_type == "low_biomass"){
             // Decontaminate with decontam
@@ -717,10 +774,16 @@ workflow read_based {
                                    decontam_threshold: params.decontam_threshold, method: 'metaphlan',
                                    ntc_name: 'true'])
             METAPHLAN_DECONTAM(decontam_metaphlan_meta, metadata, METAPHLAN_FILTER_RARE.out.table)
+            decontam_metaphlan_res_table  = METAPHLAN_DECONTAM.out.table
+            decontam_metaphlan_res_result = METAPHLAN_DECONTAM.out.result
+            decontam_metaphlan_res_fail   = METAPHLAN_DECONTAM.out.failure
+
             decontam_metaphlan_barplot_meta = channel.of([group: "group",
                                samples: 'sample_id',
                                prefix:  'metaphlan_decontam_species'])
             METAPHLAN_DECONTAM_BARPLOT(decontam_metaphlan_barplot_meta, METAPHLAN_DECONTAM.out.table, metadata)
+            decontam_metaphlan_res_barplot = METAPHLAN_DECONTAM_BARPLOT.out.plot
+            decontam_metaphlan_res_html    = METAPHLAN_DECONTAM_BARPLOT.out.html    
         }
          
         METAPHLAN_REPORT.out.version | mix(software_versions_ch) | set{software_versions_ch}
@@ -736,11 +799,16 @@ workflow read_based {
                                    decontam_threshold: params.decontam_threshold, method: 'kraken2',
                                    ntc_name: 'true'])
         KRAKEN_DECONTAM(decontam_kraken_meta, metadata, KRAKEN_FILTER_RARE.out.table)
+        decontam_kraken2_res_table  = KRAKEN_DECONTAM.out.table
+        decontam_kraken2_res_result = KRAKEN_DECONTAM.out.result
+        decontam_kraken2_res_fail   = KRAKEN_DECONTAM.out.failure
+
         decontam_kraken_barplot_meta = channel.of([group: "group",
                                samples: 'sample_id',
                                prefix:  'kraken2_decontam_species'])
         KRAKEN_DECONTAM_BARPLOT(decontam_kraken_barplot_meta, KRAKEN_DECONTAM.out.table, metadata)
-
+        decontam_kraken2_res_barplot = KRAKEN_DECONTAM_BARPLOT.out.plot
+        decontam_kraken2_res_html    = KRAKEN_DECONTAM_BARPLOT.out.html
 
         // Kaiju
         decontam_kaiju_meta = channel.of([feature: 'Species', samples: 'sample_id',
@@ -748,10 +816,15 @@ workflow read_based {
                                    decontam_threshold: params.decontam_threshold, method: 'kaiju',
                                    ntc_name: 'true'])
         KAIJU_DECONTAM(decontam_kaiju_meta, metadata, KAIJU_FILTER_RARE.out.table)
+        decontam_kaiju_res_table  = KAIJU_DECONTAM.out.table
+        decontam_kaiju_res_result = KAIJU_DECONTAM.out.result
+        decontam_kaiju_res_fail   = KAIJU_DECONTAM.out.failure
         decontam_kaiju_barplot_meta = channel.of([group: "group",
                                samples: 'sample_id',
                                prefix:  'kaiju_decontam_species'])
-        KAIJU_DECONTAM_BARPLOT(decontam_kaiju_barplot_meta, KAIJU_DECONTAM.out.table, metadata)
+        KAIJU_DECONTAM_BARPLOT(decontam_kaiju_barplot_meta, decontam_kaiju_res_table, metadata)
+        decontam_kaiju_res_barplot = KAIJU_DECONTAM_BARPLOT.out.plot
+        decontam_kaiju_res_html    = KAIJU_DECONTAM_BARPLOT.out.html
 
 
         // Gene families UNIREF90
@@ -761,20 +834,27 @@ workflow read_based {
                                    ntc_name: 'true'])
 
         GFU_DECONTAM(decontam_uniref_meta, metadata, GFU_FILTER_RARE.out.table)
+        decontam_uniref_res_table  = GFU_DECONTAM.out.table
+        decontam_uniref_res_result = GFU_DECONTAM.out.result
+        decontam_uniref_res_fail   = GFU_DECONTAM.out.failure
         decontam_uniref_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
                                                   prefix:  'Gene-families-uniref_decontam'])        
         GFU_DECONTAM_HEATMAP(decontam_uniref_heatmap_meta, GFU_DECONTAM.out.table, metadata)
-
+        decontam_uniref_res_heatmap = GFU_DECONTAM_HEATMAP.out.plot
         // Gene families KO
-        decontam_KO_meta = channel.of([feature: 'KO', samples: 'sample_id',
+        decontam_ko_meta = channel.of([feature: 'KO', samples: 'sample_id',
                                    prevalence: 'NTC', frequency: 'concentration',
                                    decontam_threshold: params.decontam_threshold, method: 'Gene-families-KO',
                                    ntc_name: 'true'])
 
-        GKO_DECONTAM(decontam_KO_meta, metadata, GKO_FILTER_RARE.out.table)
-        decontam_KO_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
+        GKO_DECONTAM(decontam_ko_meta, metadata, GKO_FILTER_RARE.out.table)
+        decontam_ko_res_table  = GKO_DECONTAM.out.table
+        decontam_ko_res_result = GKO_DECONTAM.out.result
+        decontam_ko_res_fail   = GKO_DECONTAM.out.failure
+        decontam_ko_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
                                                   prefix:  'Gene-families-KO_decontam'])
-        GKO_DECONTAM_HEATMAP(decontam_KO_heatmap_meta, GKO_DECONTAM.out.table, metadata)
+        GKO_DECONTAM_HEATMAP(decontam_ko_heatmap_meta, GKO_DECONTAM.out.table, metadata)
+        decontam_ko_res_heatmap = GKO_DECONTAM_HEATMAP.out.plot
 
 
         // Pathway
@@ -784,9 +864,13 @@ workflow read_based {
                                    ntc_name: 'true'])
 
         PATH_DECONTAM(decontam_pathway_meta, metadata, PATH_FILTER_RARE.out.table)
+        decontam_pathway_res_table  = PATH_DECONTAM.out.table
+        decontam_pathway_res_result = PATH_DECONTAM.out.result
+        decontam_pathway_res_fail   = PATH_DECONTAM.out.failure
         decontam_pathway_heatmap_meta = channel.of([group: "group", samples: 'sample_id',
                                                   prefix:  'Pathway-abundances_decontam'])
         PATH_DECONTAM_HEATMAP(decontam_pathway_heatmap_meta, PATH_DECONTAM.out.table, metadata)
+        decontam_pathway_res_heatmap = PATH_DECONTAM_HEATMAP.out.plot
 
 
 
@@ -815,9 +899,88 @@ workflow read_based {
         COMBINE_READ_BASED_PROCESSING_TAXONOMY.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
-        gene_families   = uniref_table_ch
-        path_abundances = pathway_table_ch
-        ko_table        = ko_table_ch
-        taxonomy        = taxonomy_ch 
-        versions        = software_versions_ch
+        // Kraken2
+        kraken2_db                   = kraken2_db
+        kraken2_multiqc_html         = KRAKEN_MULTIQC.out.html
+        kraken2_multiqc_data         = KRAKEN_ZIP_MULTIQC.out.data
+        kraken2_krona_report         = KRAKEN_REPORT.out.html
+        unfiltered_kraken2_table     = KRAKEN2TABLE.out.table
+        unfiltered_kraken2_barplot   = KRAKEN_UNFILTERED_BARPLOT.out.plot
+        unfiltered_kraken2_html      = KRAKEN_UNFILTERED_BARPLOT.out.html
+        filtered_kraken2_table       = KRAKEN_FILTER_RARE.out.table
+        filtered_kraken2_barplot     = KRAKEN_FILTERED_BARPLOT.out.plot
+        filtered_kraken2_html        = KRAKEN_FILTERED_BARPLOT.out.html
+        decontam_kraken2_table       = decontam_kraken2_res_table
+        decontam_kraken2_result      = decontam_kraken2_res_result
+        decontam_kraken2_fail        = decontam_kraken2_res_fail
+        decontam_kraken2_barplot     = decontam_kraken2_res_barplot
+        decontam_kraken2_html        = decontam_kraken2_res_html
+        // Kaiju
+        kaiju_db                     = kaiju_db
+        kaiju_krona_report           = KAIJU_REPORT.out.html
+        unfiltered_kaiju_table       = KAIJU2TABLE.out.table
+        unfiltered_kaiju_barplot     = KAIJU_UNFILTERED_BARPLOT.out.plot
+        unfiltered_kaiju_html        = KAIJU_UNFILTERED_BARPLOT.out.html
+        filtered_kaiju_table         = KAIJU_FILTER_RARE.out.table
+        filtered_kaiju_barplot       = KAIJU_FILTERED_BARPLOT.out.plot
+        filtered_kaiju_html          = KAIJU_FILTERED_BARPLOT.out.html
+        decontam_kaiju_table         = decontam_kaiju_res_table
+        decontam_kaiju_result        = decontam_kaiju_res_result
+        decontam_kaiju_fail          = decontam_kaiju_res_fail
+        decontam_kaiju_barplot       = decontam_kaiju_res_barplot
+        decontam_kaiju_html          = decontam_kaiju_res_html
+        // -------------- HUMAnN
+        chocophlan_db                = chocophlan_db
+        uniref_db                    = uniref_db
+        metaphlan_db                 = metaphlan_db
+        // Metaphlan taxonomy
+        taxonomy                     = taxonomy_ch // metaphlan raw taxonomy
+        metaphlan_krona_report       = metaphlan_krona_res_report
+        unfiltered_metaphlan_table   = unfiltered_metaphlan_res_table
+        unfiltered_metaphlan_barplot = unfiltered_metaphlan_res_barplot
+        unfiltered_metaphlan_html    = unfiltered_metaphlan_res_html
+        filtered_metaphlan_table     = filtered_metaphlan_res_table
+        filtered_metaphlan_barplot   = filtered_metaphlan_res_barplot
+        filtered_metaphlan_html      = filtered_metaphlan_res_html
+        decontam_metaphlan_table     = decontam_metaphlan_res_table
+        decontam_metaphlan_result    = decontam_metaphlan_res_result
+        decontam_metaphlan_fail      = decontam_metaphlan_res_fail
+        decontam_metaphlan_barplot   = decontam_metaphlan_res_barplot
+        decontam_metaphlan_html      = decontam_metaphlan_res_html
+
+        // ------------- Functions
+        // Uniref gene families
+        gene_families                = uniref_table_ch
+        unfiltered_uniref_table      = GFU_HUMANN_TABLE.out.table
+        unfiltered_uniref_heatmap    = GFU_UNFILTERED_HEATMAP.out.plot
+        filtered_uniref_table        = GFU_FILTER_RARE.out.table
+        filtered_uniref_heatmap      = GFU_FILTERED_HEATMAP.out.plot
+        decontam_uniref_table        = decontam_uniref_res_table 
+        decontam_uniref_result       = decontam_uniref_res_result
+        decontam_uniref_fail         = decontam_uniref_res_fail
+        decontam_uniref_heatmap      = decontam_uniref_res_heatmap
+        // KEGG Orthology (KO) table
+        ko_table                     = ko_table_ch
+        unfiltered_ko_table          = GKO_HUMANN_TABLE.out.table
+        unfiltered_ko_heatmap        = GKO_UNFILTERED_HEATMAP.out.plot
+        filtered_ko_table            = GKO_FILTER_RARE.out.table
+        filtered_ko_heatmap          = GKO_FILTERED_HEATMAP.out.plot
+        decontam_ko_table            = decontam_ko_res_table
+        decontam_ko_result           = decontam_ko_res_result
+        decontam_ko_fail             = decontam_ko_res_fail
+        decontam_ko_heatmap          = decontam_ko_res_heatmap
+        // Pathway abundances
+        path_abundances              = pathway_table_ch
+        unfiltered_path_table        = PATH_HUMANN_TABLE.out.table
+        unfiltered_path_heatmap      = PATH_UNFILTERED_HEATMAP.out.plot
+        filtered_path_table          = PATH_FILTER_RARE.out.table
+        filtered_path_heatmap        = PATH_FILTERED_HEATMAP.out.plot
+        decontam_path_table          = decontam_pathway_res_table
+        decontam_path_result         = decontam_pathway_res_result
+        decontam_path_fail           = decontam_pathway_res_fail
+        decontam_path_heatmap        = decontam_pathway_res_heatmap
+        // Pathway coverages
+        ungrouped_path_coverages     =  SPLIT_READ_BASED_PROCESSING_TABLES.out.path_coverages
+        grouped_path_coverages       =  SPLIT_READ_BASED_PROCESSING_TABLES.out.path_coverages_grouped
+        versions                     = software_versions_ch
 }

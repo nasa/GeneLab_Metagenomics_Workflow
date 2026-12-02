@@ -451,28 +451,29 @@ workflow illumina_remove_contaminants {
 
         file_ch.map{row -> if(deleteWS(row.NTC) == "true") [row.sample_id] }.set{blank_samples}
 
-        isPaired  = filtered_ch.map{sample_id, reads, paired -> paired}.first()
+        isPaired  = filtered_ch.map{_sample_id, _reads, paired -> paired}.first()
          
          // Retain only blank samples
          filtered_ch.join(blank_samples).set{reads_ch}
 
-         forward   = reads_ch.map{sample_id, reads, paired -> reads[0]}.toSortedList()
-         reverse   = reads_ch.map{sample_id, reads, paired -> reads[1]}.toSortedList()
+         forward   = reads_ch.map{_sample_id, reads, _paired -> reads[0]}.toSortedList()
+         reverse   = reads_ch.map{_sample_id, reads, _paired -> reads[1]}.toSortedList()
 
          
-        SPADES(forward, reverse, isPaired, Channel.of("illumina"))
+        SPADES(forward, reverse, isPaired, channel.of("illumina"))
         BUILD_CONTAMINANT_DB(SPADES.out.assembly)
         REMOVE_CONTAMINANT(BUILD_CONTAMINANT_DB.out.index, filtered_ch)
 
         // Collect software versions
-       software_versions_ch = Channel.empty()
+       software_versions_ch = channel.empty()
        SPADES.out.version | mix(software_versions_ch) | set{software_versions_ch}
        BUILD_CONTAMINANT_DB.out.version | mix(software_versions_ch) | set{software_versions_ch}
        REMOVE_CONTAMINANT.out.version | mix(software_versions_ch) | set{software_versions_ch}
 
     emit:
        clean_reads = REMOVE_CONTAMINANT.out.reads
-       versions = software_versions_ch
+       logs        = SPADES.out.log
+       versions    = software_versions_ch
 
 }
 
@@ -493,7 +494,7 @@ workflow nano_remove_contaminants {
         // Retain only blank samples
         trimmed_ch.join(blank_samples).set{reads_ch}
         // Get only the blank reads
-        blank_reads   = reads_ch.map{sample_id, reads, paired -> reads}.toSortedList()
+        blank_reads   = reads_ch.map{_sample_id, reads, _paired -> reads}.toSortedList()
 
         // Assemble contaminants / blank reads
         FLYE(blank_reads)
@@ -520,7 +521,7 @@ workflow nano_remove_contaminants {
                                    }.set{log_ch}
 
         // Collect software versions
-       software_versions_ch = Channel.empty()
+       software_versions_ch = channel.empty()
        FLYE.out.version | mix(software_versions_ch) | set{software_versions_ch}
        BUILD_CONTAMINANT_INDEX.out.version | mix(software_versions_ch) | set{software_versions_ch}
        MAPPING_TO_CONTAMINANT.out.version| mix(software_versions_ch) | set{software_versions_ch}
